@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>点菜系统控制台</title>
+<HTA:APPLICATION
+  ID="OrderingConsole"
+  APPLICATIONNAME="点菜系统控制台"
+  BORDER="thin"
+  CAPTION="yes"
+  SCROLL="no"
+  SINGLEINSTANCE="yes"
+  MINIMIZEBUTTON="yes"
+  MAXIMIZEBUTTON="no"
+  WINDOWSTATE="normal"
+/>
+<style>
+  body {
+    margin: 0;
+    padding: 0;
+    background: #f4f6fb;
+    color: #1f2937;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 14px;
+  }
+  .header {
+    background: #101827;
+    color: #fff;
+    padding: 18px 22px;
+  }
+  .header-table { width: 100%; border-collapse: collapse; }
+  .logo {
+    width: 46px;
+    height: 46px;
+    background: #2563eb;
+    color: #fff;
+    font-size: 20px;
+    font-weight: bold;
+    text-align: center;
+    vertical-align: middle;
+    border-radius: 12px;
+  }
+  .title { font-size: 18px; font-weight: bold; padding-left: 12px; }
+  .subtitle { color: #9ca3af; font-size: 12px; padding-left: 12px; padding-top: 4px; }
+  .wrap { padding: 18px 22px 22px 22px; }
+  .panel {
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    padding: 18px;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
+  }
+  .status-row {
+    background: #f8fafc;
+    border: 1px solid #e5e7eb;
+    border-radius: 9px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+  }
+  .dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #9ca3af;
+    margin-right: 8px;
+  }
+  .dot.on { background: #16a34a; box-shadow: 0 0 0 4px #e8f7ee; }
+  .status-text { font-weight: bold; }
+  .hint { color: #6b7280; margin-left: 14px; font-size: 12px; }
+  .btn-row { margin-bottom: 14px; }
+  button {
+    border: 1px solid #e5e7eb;
+    background: #fff;
+    color: #1f2937;
+    border-radius: 8px;
+    padding: 9px 14px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: bold;
+    margin-right: 8px;
+    margin-bottom: 6px;
+    cursor: pointer;
+  }
+  button:hover { border-color: #2563eb; color: #2563eb; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button.primary:hover { background: #1d4ed8; color: #fff; }
+  button.success { background: #16a34a; border-color: #16a34a; color: #fff; }
+  button.danger { background: #dc2626; border-color: #dc2626; color: #fff; }
+  .section-title {
+    font-weight: bold;
+    color: #374151;
+    margin: 16px 0 8px 0;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #e5e7eb;
+  }
+  .url-list { min-height: 34px; }
+  .url-btn {
+    display: inline-block;
+    font-family: Consolas, monospace;
+    font-weight: normal;
+    background: #e8efff;
+    border-color: #bfd3ff;
+    color: #1e40af;
+    margin: 0 8px 6px 0;
+  }
+  .muted { color: #6b7280; }
+  textarea {
+    width: 100%;
+    height: 170px;
+    box-sizing: border-box;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 10px;
+    font-family: Consolas, "Microsoft YaHei", monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    resize: none;
+    background: #fbfcfe;
+  }
+  .footer { color: #9ca3af; font-size: 12px; margin-top: 12px; text-align: center; }
+  .scale-row { display: table; width: 100%; margin-bottom: 12px; }
+  .scale-cell { display: table-cell; vertical-align: middle; }
+  .scale-label { font-weight: bold; color: #374151; padding-right: 8px; white-space: nowrap; }
+  #scaleSelect {
+    font-family: inherit; font-size: 13px; padding: 4px 6px;
+    border: 1px solid #e5e7eb; border-radius: 6px; background: #fff;
+  }
+  .scale-hint { color: #6b7280; margin-left: 10px; font-size: 12px; }
+</style>
+<script type="text/javascript">
+var shell = new ActiveXObject("WScript.Shell");
+var fso = new ActiveXObject("Scripting.FileSystemObject");
+var proc = null;
+var pid = 0;
+var pollTimer = null;
+var htaPath = "";
+var baseDir = "";
+var logPath = "";
+var scalePath = "";
+var currentScale = 1;
+var lastLogText = "";
+var localUrl = "";
+var lanUrls = [];
+
+function getBaseDir() {
+  var p = decodeURIComponent(location.pathname);
+  p = p.replace(/^\//, "").replace(/\//g, "\\");
+  htaPath = p;
+  baseDir = p.substring(0, p.lastIndexOf("\\"));
+  logPath = baseDir + "\\data\\console.log";
+  scalePath = baseDir + "\\data\\console-scale.txt";
+}
+
+function log(message) {
+  var box = document.getElementById("logBox");
+  box.value += "[" + new Date().toLocaleTimeString("zh-CN") + "] " + message + "\r\n";
+  box.scrollTop = box.scrollHeight;
+}
+
+function setRunning(running) {
+  document.getElementById("btnStart").disabled = running;
+  document.getElementById("btnStop").disabled = !running;
+  var dot = document.getElementById("statusDot");
+  dot.className = running ? "dot on" : "dot";
+  document.getElementById("statusText").innerText = running ? "服务运行中" : "服务未运行";
+}
+
+function ensureDataDir() {
+  if (!fso.FolderExists(baseDir + "\\data")) fso.CreateFolder(baseDir + "\\data");
+}
+
+// ---------- 界面缩放：按屏幕尺寸 / DPI 自动适配，可手动调整并记忆 ----------
+function clampScale(v) {
+  if (isNaN(v) || v < 1) v = 1;
+  if (v > 3) v = 3;
+  return Math.round(v * 20) / 20;
+}
+
+function computeAutoScale() {
+  var s = 1;
+  try {
+    // IE：deviceXDPI 是应用感知 DPI，systemXDPI 是系统实际 DPI
+    // mshta 被 DPI 虚拟化时前者为 96、后者更高，比值即为系统放大倍率
+    var dx = screen.deviceXDPI || 0;
+    var sx = screen.systemXDPI || 0;
+    if (dx > 0 && sx > 0) s = sx / dx;
+  } catch (e) {}
+  if (s <= 1.05) {
+    // 应用已 DPI 感知时比值约为 1，改按逻辑分辨率估算（4K / 2K 屏字会偏小）
+    try {
+      var w = screen.availWidth || screen.width || 1366;
+      var h = screen.availHeight || screen.height || 768;
+      s = Math.max(w / 1600, h / 900);
+    } catch (e) {}
+  }
+  return clampScale(s);
+}
+
+function readSavedScale() {
+  try {
+    if (fso.FileExists(scalePath)) {
+      var f = fso.OpenTextFile(scalePath, 1, false);
+      var raw = f.ReadLine();
+      f.Close();
+      var v = parseFloat(raw);
+      if (!isNaN(v) && v > 0) return v;
+    }
+  } catch (e) {}
+  return 0;
+}
+
+function saveScale(v) {
+  try {
+    ensureDataDir();
+    var f = fso.OpenTextFile(scalePath, 2, true);
+    f.Write(String(v));
+    f.Close();
+  } catch (e) {}
+}
+
+function resizeWindow() {
+  try {
+    var w = Math.round(760 * currentScale);
+    var h = Math.round(720 * currentScale);
+    var maxW = (screen.availWidth || 1920) - 40;
+    var maxH = (screen.availHeight || 1080) - 40;
+    if (w > maxW) w = maxW;
+    if (h > maxH) h = maxH;
+    window.resizeTo(w, h);
+  } catch (e) {}
+}
+
+function applyScale(v, auto) {
+  currentScale = clampScale(v);
+  document.body.style.zoom = currentScale;
+  var sel = document.getElementById("scaleSelect");
+  if (sel) sel.value = auto ? "auto" : String(currentScale);
+  var label = document.getElementById("scaleLabel");
+  if (label) label.innerText = (auto ? "自动 " : "") + Math.round(currentScale * 100) + "%";
+  resizeWindow();
+}
+
+function onScaleChange() {
+  var sel = document.getElementById("scaleSelect");
+  if (!sel) return;
+  if (sel.value === "auto") {
+    saveScale(0);
+    applyScale(computeAutoScale(), true);
+  } else {
+    var n = parseFloat(sel.value);
+    saveScale(n);
+    applyScale(n, false);
+  }
+}
+
+function checkNode() {
+  try {
+    var exec = shell.Exec("cmd /c node -v");
+    var version = exec.StdOut.ReadLine();
+    log("Node.js 已安装：" + version);
+  } catch (e) {
+    log("未检测到 Node.js，请先安装 Node.js LTS：https://nodejs.org/");
+  }
+}
+
+function startServer() {
+  if (proc && proc.Status === 0) {
+    log("服务已经在运行");
+    return;
+  }
+  ensureDataDir();
+  var logFile = fso.OpenTextFile(logPath, 2, true);
+  logFile.Write("");
+  logFile.Close();
+  lastLogText = "";
+  localUrl = "";
+  lanUrls = [];
+
+  log("正在启动服务...");
+  shell.CurrentDirectory = baseDir;
+  var cmd = 'cmd /c node "' + baseDir + '\\server.js" > "' + logPath + '" 2>&1';
+  proc = shell.Exec(cmd);
+  pid = proc.ProcessID;
+  log("服务进程已启动，PID：" + pid);
+  setRunning(true);
+  pollTimer = setInterval(pollLog, 500);
+  pollLog();
+  setTimeout(function () { openApp("order"); }, 1400);
+}
+
+function stopServer() {
+  if (!proc) {
+    log("服务尚未启动");
+    return;
+  }
+  try {
+    shell.Run("cmd /c taskkill /PID " + pid + " /T /F", 0, false);
+    log("已发送停止命令");
+  } catch (e) {
+    log("停止失败：" + e.message);
+  }
+  setTimeout(function () {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    proc = null;
+    pid = 0;
+    setRunning(false);
+    log("服务已停止");
+  }, 900);
+}
+
+function pollLog() {
+  if (!fso.FileExists(logPath)) return;
+  var file = fso.OpenTextFile(logPath, 1, false);
+  var content = "";
+  if (!file.AtEndOfStream) content = file.ReadAll();
+  file.Close();
+
+  if (content.length > lastLogText.length) {
+    var added = content.substring(lastLogText.length);
+    lastLogText = content;
+    appendLogFile(added);
+    parseUrls(added);
+  }
+
+  if (proc && proc.Status !== 0) {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    proc = null;
+    pid = 0;
+    setRunning(false);
+    log("服务进程已退出，请查看日志");
+  }
+}
+
+function appendLogFile(text) {
+  var box = document.getElementById("logBox");
+  box.value += text;
+  box.scrollTop = box.scrollHeight;
+}
+
+function parseUrls(text) {
+  var re = /https?:\/\/[0-9A-Za-z\.\-:\/]+/g;
+  var match;
+  var found = [];
+  while ((match = re.exec(text)) !== null) {
+    var url = match[0];
+    if (found.indexOf(url) === -1) found.push(url);
+  }
+  if (!found.length) return;
+
+  for (var i = 0; i < found.length; i++) {
+    if (found[i].indexOf("localhost") > -1) {
+      if (localUrl !== found[i]) localUrl = found[i];
+    } else if (lanUrls.indexOf(found[i]) === -1) {
+      lanUrls.push(found[i]);
+    }
+  }
+  lanUrls.sort(function (a, b) {
+    var ap = (a.indexOf("192.168.") > -1 || a.indexOf("10.") > -1 || a.indexOf("172.") > -1) ? 0 : 1;
+    var bp = (b.indexOf("192.168.") > -1 || b.indexOf("10.") > -1 || b.indexOf("172.") > -1) ? 0 : 1;
+    return ap - bp;
+  });
+
+  var target = document.getElementById("urlList");
+  target.innerHTML = "";
+  var all = [];
+  if (localUrl) all.push(localUrl);
+  for (var j = 0; j < lanUrls.length; j++) all.push(lanUrls[j]);
+  for (var k = 0; k < all.length; k++) {
+    var btn = document.createElement("button");
+    btn.className = "url-btn";
+    btn.innerText = all[k];
+    (function (u) {
+      btn.onclick = function () { openUrl(u); };
+    })(all[k]);
+    target.appendChild(btn);
+  }
+}
+
+function openCustomerApp() {
+  var base = localUrl || (lanUrls.length ? lanUrls[0] : "http://localhost:3000");
+  base = base.replace(/\/$/, "");
+  openUrl(base + "/customer.html");
+}
+
+function openUrl(url) {
+  shell.Run("rundll32 url.dll,FileProtocolHandler " + url, 1, false);
+}
+
+function openApp(page) {
+  var base = localUrl || (lanUrls.length ? lanUrls[0] : "http://localhost:3000");
+  base = base.replace(/\/$/, "");
+  var target = page ? base + "/?page=" + page : base;
+  openUrl(target);
+}
+
+function createShortcut() {
+  var desktop = shell.SpecialFolders("Desktop");
+  var shortcutPath = desktop + "\\点菜系统控制台.lnk";
+  var shortcut = shell.CreateShortcut(shortcutPath);
+  shortcut.TargetPath = htaPath;
+  shortcut.WorkingDirectory = baseDir;
+  shortcut.Description = "启动局域网点菜与收银系统";
+  shortcut.IconLocation = "C:\\Windows\\System32\\shell32.dll,21";
+  shortcut.Save();
+  log("已创建桌面快捷方式：" + shortcutPath);
+  alert("桌面快捷方式已创建，以后直接双击“点菜系统控制台”即可。");
+}
+
+function openDataDir() {
+  ensureDataDir();
+  shell.Run('explorer.exe "' + baseDir + '\\data"', 1, false);
+}
+
+function timeStamp() {
+  var d = new Date();
+  function p(n) { return n < 10 ? "0" + n : "" + n; }
+  return "" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) +
+    "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+
+function backupData() {
+  ensureDataDir();
+  var src = baseDir + "\\data\\database.json";
+  if (!fso.FileExists(src)) {
+    log("暂无数据文件，服务启动后会自动创建");
+    return;
+  }
+  var backupDir = baseDir + "\\data\\backups";
+  if (!fso.FolderExists(backupDir)) fso.CreateFolder(backupDir);
+  var dest = backupDir + "\\database-console-" + timeStamp() + ".json";
+  fso.CopyFile(src, dest, false);
+  log("备份完成：" + dest);
+  alert("数据已备份到 data\\backups 目录。");
+}
+
+function resetAdmin() {
+  if (proc && proc.Status === 0) {
+    alert("请先停止服务，再重置管理员密码。");
+    return;
+  }
+  if (!confirm("确定将 admin 密码重置为 123456 吗？重置前会自动备份数据。")) return;
+  shell.CurrentDirectory = baseDir;
+  shell.Run('cmd /c node "' + baseDir + '\\reset-admin.js"', 1, true);
+  log("admin 密码已重置为 123456，请启动服务后登录修改。");
+}
+
+window.onload = function () {
+  getBaseDir();
+  var saved = readSavedScale();
+  if (saved > 0) applyScale(saved, false);
+  else applyScale(computeAutoScale(), true);
+  setRunning(false);
+  log("控制台已就绪，程序目录：" + baseDir);
+  checkNode();
+};
+</script>
+</head>
+<body>
+  <div class="header">
+    <table class="header-table">
+      <tr>
+        <td class="logo">菜</td>
+        <td>
+          <div class="title">点菜系统控制台</div>
+          <div class="subtitle">局域网点菜与收银服务</div>
+        </td>
+      </tr>
+    </table>
+  </div>
+
+  <div class="wrap">
+    <div class="panel">
+      <div class="status-row">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText" class="status-text">服务未运行</span>
+        <span class="hint">首次使用请点击“创建桌面快捷方式”，以后双击桌面图标即可</span>
+      </div>
+
+      <div class="scale-row">
+        <div class="scale-cell">
+          <span class="scale-label">界面缩放</span>
+          <select id="scaleSelect" onchange="onScaleChange()">
+            <option value="auto">自动（按屏幕）</option>
+            <option value="1">100%</option>
+            <option value="1.1">110%</option>
+            <option value="1.2">120%</option>
+            <option value="1.25">125%</option>
+            <option value="1.4">140%</option>
+            <option value="1.5">150%</option>
+            <option value="1.75">175%</option>
+            <option value="2">200%</option>
+            <option value="2.25">225%</option>
+            <option value="2.5">250%</option>
+            <option value="2.75">275%</option>
+            <option value="3">300%</option>
+          </select>
+          <span id="scaleLabel" class="scale-hint"></span>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button id="btnStart" class="primary" onclick="startServer()">启动服务</button>
+        <button id="btnStop" class="danger" onclick="stopServer()" disabled>停止服务</button>
+        <button onclick="openApp('order')">打开点菜台</button>
+        <button onclick="openApp('cashier')">打开收银台</button>
+        <button onclick="openApp('reports')">打开营业报表</button>
+        <button onclick="openApp('settings')">打开系统设置</button>
+        <button class="success" onclick="openCustomerApp()">打开顾客端</button>
+      </div>
+
+      <div class="section-title">访问地址（点击可在浏览器中打开）</div>
+      <div id="urlList" class="url-list"><span class="muted">启动服务后显示</span></div>
+
+      <div class="section-title">实用工具</div>
+      <div class="btn-row">
+        <button class="success" onclick="createShortcut()">创建桌面快捷方式</button>
+        <button onclick="openDataDir()">打开数据目录</button>
+        <button onclick="backupData()">备份数据</button>
+        <button onclick="resetAdmin()">重置管理员密码</button>
+      </div>
+
+      <div class="section-title">运行日志</div>
+      <textarea id="logBox" readonly></textarea>
+      <div class="footer">关闭控制台不会停止服务，请使用“停止服务”按钮结束服务。</div>
+    </div>
+  </div>
+</body>
+</html>
